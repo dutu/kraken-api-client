@@ -336,6 +336,35 @@ describe('Authenticated REST', function () {
     })
   })
 
+  it('preserves successful Kraken responses containing only warnings', async function () {
+    const exchangeResponse = {
+      error: ['WGeneral:Example warning'],
+      result: { XXBT: '1.0000000000' },
+    }
+    adapter.mock.mockImplementation(async () => ({ status: 200, data: exchangeResponse }))
+
+    assert.equal(await new Kraken({ apiKey, apiSecret }).getAccountBalance(), exchangeResponse)
+  })
+
+  it('rejects mixed Kraken warnings and exchange errors', async function () {
+    adapter.mock.mockImplementation(async () => ({
+      status: 200,
+      statusText: 'OK',
+      data: {
+        error: ['WGeneral:Example warning', 'EAPI:Invalid nonce', 'WAPI:Example warning'],
+        result: {},
+      },
+    }))
+
+    await assert.rejects(new Kraken({ apiKey, apiSecret }).getAccountBalance(), {
+      message: 'EAPI:Invalid nonce',
+      code: 'EAPI:Invalid nonce',
+      status: 200,
+      method: 'POST',
+      path: '/0/private/Balance',
+    })
+  })
+
   it('preserves successful Kraken response envelopes without normalization', async function () {
     const exchangeResponse = { error: [], result: { XXBT: '1.0000000000' } }
     adapter.mock.mockImplementation(async () => ({ status: 200, data: exchangeResponse }))

@@ -121,8 +121,8 @@ export function createRequestError(failure, method, path, credentials, proxyUri)
   })
 }
 
-function createExchangeError(response, data, method, path, credentials, proxyUri) {
-  const messages = data.error
+function createExchangeError(response, errorEntries, method, path, credentials, proxyUri) {
+  const messages = errorEntries
     .filter((entry) => typeof entry === 'string')
     .map((entry) => safeText(entry, credentials))
     .filter(Boolean)
@@ -155,8 +155,18 @@ export async function sendRequest(config, path, credentials, debug, proxyUri) {
   try {
     const response = await axios({ ...config, maxRedirects: 0 })
     const responseData = parseJsonBuffer(response.data)
-    if (Array.isArray(responseData?.error) && responseData.error.length > 0) {
-      const error = createExchangeError(response, responseData, method, path, credentials, proxyUri)
+    const exchangeErrors = Array.isArray(responseData?.error)
+      ? responseData.error.filter((entry) => typeof entry !== 'string' || !entry.startsWith('W'))
+      : []
+    if (exchangeErrors.length > 0) {
+      const error = createExchangeError(
+        response,
+        exchangeErrors,
+        method,
+        path,
+        credentials,
+        proxyUri,
+      )
       debug('%s %s failed (%s)', method, path, error.code || 'exchange error')
       throw error
     }

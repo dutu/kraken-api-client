@@ -145,7 +145,7 @@ HTTP and transport failures reject with an `Error`. When available, the error in
 | `method` | HTTP method |
 | `path` | Kraken endpoint path |
 
-Kraken can return HTTP 200 with a non-empty `error` array. The client rejects in that case. The error message contains the exchange error strings and `code` contains the first error string. A successful response is returned unchanged.
+Kraken can return HTTP 200 with a non-empty `error` array containing errors (`E...`) and warnings (`W...`). The client rejects when at least one exchange error is present, while preserving the response unchanged when every entry is a warning. In a rejected response, the error message contains the exchange error strings and `code` contains the first exchange error string.
 
 Redirects are not followed. Error messages are filtered conservatively to avoid exposing credentials or request data, but treat all error output as sensitive.
 
