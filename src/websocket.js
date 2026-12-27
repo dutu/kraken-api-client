@@ -84,13 +84,15 @@ export function createAuthenticatedWebSocket(
     ...webSocketOptions
   } = prepared
 
-  let token
+  const transportTokens = new WeakMap()
   const connectionOptions = { createWebSocket: async () => {
-    token = await tokenProvider()
-    return createTransport(endpoint, {
+    const token = await tokenProvider()
+    const transport = createTransport(endpoint, {
       ...webSocketOptions,
       ...(agent && { agent }),
     })
+    transportTokens.set(transport, token)
+    return transport
   } }
 
   if (automaticOpen !== undefined) connectionOptions.automaticOpen = automaticOpen
@@ -102,7 +104,7 @@ export function createAuthenticatedWebSocket(
   const webSocket = new ForeverWebSocket(endpoint, connectionOptions)
   const send = webSocket.send.bind(webSocket)
 
-  webSocket.send = (data) => send(withAuthenticationToken(data, token))
+  webSocket.send = (data) => send(withAuthenticationToken(data, transportTokens.get(webSocket.ws)))
   logLifecycle(webSocket, debugAuthenticated)
   return webSocket
 }

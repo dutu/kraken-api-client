@@ -150,6 +150,44 @@ describe('Authenticated WebSocket tokens', function () {
     webSocket.close()
   })
 
+  it('keeps tokens scoped to their transport after an abandoned token request completes', async function (t) {
+    const active = createSocket(t)
+    const stale = createSocket(t)
+    const transports = [active, stale]
+    const tokens = []
+    const tokenProvider = t.mock.fn(() => new Promise((resolve) => tokens.push(resolve)))
+    const createTransport = t.mock.fn(() => transports.shift())
+    const webSocket = createAuthenticatedWebSocket(
+      { automaticOpen: false, reconnect: null, ping: null },
+      tokenProvider,
+      undefined,
+      { createTransport },
+    )
+
+    const abandonedConnect = webSocket.connect()
+    assert.equal(tokens.length, 1)
+    webSocket.close()
+    await abandonedConnect
+
+    const currentConnect = webSocket.connect()
+    assert.equal(tokens.length, 2)
+    tokens[1]('current-token')
+    await currentConnect
+    active.open()
+
+    tokens[0]('stale-token')
+    await scheduler.yield()
+    assert.equal(createTransport.mock.callCount(), 2)
+    assert.equal(stale.terminate.mock.callCount(), 1)
+
+    webSocket.send({ method: 'subscribe', params: { channel: 'balances' } })
+    assert.deepEqual(JSON.parse(active.send.mock.calls[0].arguments[0]), {
+      method: 'subscribe',
+      params: { channel: 'balances', token: 'current-token' },
+    })
+    webSocket.close()
+  })
+
   it('propagates token-request failures as socket errors', async function (t) {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const webSocket = createAuthenticatedWebSocket(
