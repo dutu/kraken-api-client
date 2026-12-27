@@ -7,61 +7,31 @@ const METHOD_USER_PASSWORD = 0x02
 const METHOD_NONE_ACCEPTABLE = 0xff
 const CMD_CONNECT = 0x01
 
-/**
- * A minimal, hermetic SOCKS5 server used to assert that the client tunnels its
- * traffic through the configured proxy. It supports the no-auth and
- * username/password methods and the CONNECT command (IPv4, IPv6 and domain).
- *
- * Every accepted connection is recorded in `connections` as
- * `{ version, command, addressType, host, port }`, and authentication attempts in
- * `authentications` as `{ username, ok }`.
- */
 export class Socks5Proxy {
   #server
   #sockets = new Set()
-
-  /** @type {{version: number, command: number, addressType: number, host: string, port: number}[]} */
   connections = []
-  /** @type {{username: string, ok: boolean}[]} */
   authentications = []
 
-  /**
-   * @param {Object} [options={}]
-   * @param {{username: string, password: string}} [options.auth] - Require username/password auth.
-   * @param {boolean} [options.failConnects=false] - Reply "connection refused" to every CONNECT.
-   */
   constructor({ auth, failConnects = false } = {}) {
     this.auth = auth
     this.failConnects = failConnects
     this.#server = net.createServer((socket) => this.#handle(socket))
   }
 
-  /**
-   * Starts listening on an ephemeral loopback port.
-   *
-   * @returns {Promise<Socks5Proxy>} - This instance.
-   */
   async listen() {
     await new Promise((resolve) => this.#server.listen(0, '127.0.0.1', resolve))
     this.port = this.#server.address().port
     return this
   }
 
-  /**
-   * The proxy URI for the running server, including credentials when auth is required.
-   *
-   * @param {string} [scheme='socks5'] - The SOCKS scheme to advertise (e.g. `socks5h`).
-   * @returns {string}
-   */
   uri(scheme = 'socks5') {
     const credentials = this.auth ? `${this.auth.username}:${this.auth.password}@` : ''
     return `${scheme}://${credentials}127.0.0.1:${this.port}`
   }
 
   async close() {
-    for (const socket of this.#sockets) {
-      socket.destroy()
-    }
+    for (const socket of this.#sockets) socket.destroy()
     this.#sockets.clear()
     await new Promise((resolve) => this.#server.close(resolve))
   }
@@ -73,9 +43,9 @@ export class Socks5Proxy {
 
     let buffer = Buffer.alloc(0)
     let stage = 'greeting'
-    let pendingUpstreams = []
+    const upstreams = []
 
-    const onData = (chunk) => {
+    socket.on('data', (chunk) => {
       buffer = Buffer.concat([buffer, chunk])
       let progressed = true
       while (progressed) {
@@ -108,9 +78,7 @@ export class Socks5Proxy {
           this.authentications.push({ username, ok })
           socket.write(Buffer.from([AUTH_VERSION, ok ? 0x00 : 0x01]))
           stage = ok ? 'request' : 'done'
-          if (!ok) {
-            socket.end()
-          }
+          if (!ok) socket.end()
           progressed = true
         } else if (stage === 'request') {
           const parsed = this.#parseRequest(buffer)
@@ -131,9 +99,9 @@ export class Socks5Proxy {
             socket.pipe(upstream)
           })
           upstream.on('error', () => {
-            socket.end(Buffer.from([SOCKS_VERSION, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0]))
+            socket.end(Buffer.from([SOCKS_VERSION, 0x05, 0x00, 0x04, 0, 0, 0, 0, 0, 0]))
           })
-          pendingUpstreams.push(upstream)
+          upstreams.push(upstream)
           socket.on('close', () => upstream.destroy())
           stage = 'relay'
           progressed = true
@@ -141,12 +109,10 @@ export class Socks5Proxy {
           break
         }
       }
-    }
+    })
 
-    socket.on('data', onData)
     socket.on('close', () => {
-      pendingUpstreams.forEach((upstream) => upstream.destroy())
-      pendingUpstreams = []
+      for (const upstream of upstreams) upstream.destroy()
     })
   }
 
@@ -161,9 +127,9 @@ export class Socks5Proxy {
     if (buffer.length < 4) return null
     const command = buffer[1]
     const addressType = buffer[3]
-
     let host
     let portOffset
+
     if (addressType === 0x01) {
       if (buffer.length < 10) return null
       host = Array.from(buffer.subarray(4, 8)).join('.')
@@ -176,7 +142,9 @@ export class Socks5Proxy {
       portOffset = 5 + length
     } else if (addressType === 0x04) {
       if (buffer.length < 22) return null
-      host = Array.from(buffer.subarray(4, 20)).map((byte) => byte.toString(16).padStart(2, '0')).join(':')
+      host = Array.from(buffer.subarray(4, 20))
+        .map((byte) => byte.toString(16).padStart(2, '0'))
+        .join(':')
       portOffset = 20
     } else {
       return { consumed: buffer.length, connection: { version: buffer[0], command, addressType, host: '', port: 0 } }

@@ -1,0 +1,59 @@
+name: Tests
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [22.x, 24.x, 26.x]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: Install dependencies
+        run: npm ci
+      - name: Run offline unit tests
+        run: npm test
+
+  packed-install:
+    name: Packed installation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Use Node.js 22.x
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+      - name: Pack, install and import package
+        run: |
+          package_dir="$RUNNER_TEMP/kraken-api-client-package"
+          consumer_dir="$RUNNER_TEMP/kraken-api-client-consumer"
+          mkdir -p "$package_dir" "$consumer_dir"
+          tarball="$(npm pack --silent --pack-destination "$package_dir")"
+          cd "$consumer_dir"
+          npm init --yes >/dev/null
+          npm install --no-audit --no-fund "$package_dir/$tarball"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          import KrakenDefault, { Kraken } from 'kraken-api-client'
+
+          assert.equal(KrakenDefault, Kraken)
+          assert.equal(typeof new Kraken().getServerTime, 'function')
+          assert.equal(typeof new Kraken().newPublicWebSocket, 'function')
+          JS
+          node <<'JS'
+          const assert = require('node:assert/strict')
+          const packageExports = require('kraken-api-client')
+
+          assert.equal(packageExports.default, packageExports.Kraken)
+          assert.equal(typeof packageExports.Kraken, 'function')
+          JS

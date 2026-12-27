@@ -1,42 +1,53 @@
 {
   "name": "kraken-api-client",
-  "version": "0.2.0",
-  "description": "Kraken API client for REST and WebSocket API",
+  "version": "1.0.0",
+  "description": "Lightweight stateless Node.js wrapper for the Kraken Spot REST and WebSocket APIs.",
   "type": "module",
-  "author": "dutu",
-  "exports": "./src/index.mjs",
+  "exports": "./src/kraken.js",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/unit/*.test.js\"",
+    "test:integration:public": "node --test --test-timeout=60000 \"test/integration/spot/public/*.test.js\"",
+    "test:integration:authenticated": "node --test --test-timeout=60000 \"test/integration/spot/authenticated/*.test.js\"",
+    "test:integration:spot": "node --test --test-timeout=60000 \"test/integration/spot/*/*.test.js\"",
+    "test:integration:spot:public": "node --test --test-timeout=60000 \"test/integration/spot/public/*.test.js\"",
+    "test:integration:spot:authenticated": "node --test --test-timeout=60000 \"test/integration/spot/authenticated/*.test.js\""
+  },
+  "files": [
+    "src/"
+  ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dutu/kraken-api-client.git"
+    "url": "https://github.com/dutu/kraken-api-client"
   },
   "bugs": {
     "url": "https://github.com/dutu/kraken-api-client/issues"
   },
-  "homepage": "https://github.com/dutu/kraken-api-client#readme",
+  "homepage": "https://github.com/dutu/kraken-api-client",
   "keywords": [
-    "Kraken",
-    "API",
-    "wrapper",
-    "client",
-    "Rest",
-    "WebSocket",
-    "bitcoin",
+    "kraken",
+    "api",
+    "cryptocurrency",
+    "exchange",
+    "spot-trading",
+    "market-data",
+    "order-book",
+    "orderbook",
+    "rest",
+    "websocket",
     "crypto",
-    "trading"
+    "trading",
+    "bitcoin"
   ],
+  "author": "dutu",
   "license": "MIT",
-  "packageManager": "yarn@4.18.1",
-  "scripts": {
-    "test": "node --require ./.pnp.cjs --loader ./.pnp.loader.mjs --test test/*.test.mjs"
-  },
   "dependencies": {
-    "axios": "^1.20.0",
-    "crc-32": "^1.2.2",
-    "eventemitter3": "^5.0.4",
-    "forever-websocket": "^1.1.0",
-    "isomorphic-ws": "^5.0.0",
+    "axios": "^1.22.0",
+    "debug": "^4.4.3",
+    "forever-websocket": "^2.0.0",
     "socks-proxy-agent": "^8.0.5",
-    "uniqid": "^5.4.0",
-    "ws": "^8.22.0"
+    "ws": "^8.23.4"
   }
 }
