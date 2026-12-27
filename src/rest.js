@@ -49,6 +49,20 @@ function safeText(value, credentials) {
   return text
 }
 
+function safeErrorProperty(value, credentials, proxyUri) {
+  const text = safeText(value, credentials)
+  return text === undefined ? undefined : maskProxySecrets(text, proxyUri)
+}
+
+function safeErrorPath(path, credentials, proxyUri) {
+  const pathname = typeof path === 'string' ? path.split(/[?#]/, 1)[0] : undefined
+  return safeErrorProperty(pathname, credentials, proxyUri)
+}
+
+function requestFailureCategory(error) {
+  return typeof error?.status === 'number' ? 'HTTP error' : 'transport error'
+}
+
 function parseJsonBuffer(data) {
   if (!Buffer.isBuffer(data)) return data
 
@@ -90,7 +104,7 @@ function parseJsonBuffer(data) {
 export function createRequestError(failure, method, path, credentials, proxyUri) {
   const response = failure?.response
   const status = typeof response?.status === 'number' ? response.status : undefined
-  const statusText = safeText(response?.statusText, credentials)
+  const statusText = safeErrorProperty(response?.statusText, credentials, proxyUri)
   const summary = [status, statusText].filter((value) => value !== undefined).join(' ')
   const responseData = parseJsonBuffer(response?.data)
   const responseMessage = Array.isArray(responseData?.error)
@@ -98,7 +112,7 @@ export function createRequestError(failure, method, path, credentials, proxyUri)
     : responseData?.message
   const detail = status === 401 || status === 403
     ? undefined
-    : safeText(response ? responseMessage : failure?.message, credentials)
+    : safeErrorProperty(response ? responseMessage : failure?.message, credentials, proxyUri)
 
   let message = summary || detail || 'Request failed'
   if (summary && detail) {
@@ -112,29 +126,37 @@ export function createRequestError(failure, method, path, credentials, proxyUri)
 
   message = maskProxySecrets(message, proxyUri)
   return Object.assign(new Error(message), {
-    code: typeof failure?.code === 'string' ? failure.code : undefined,
+    code: safeErrorProperty(failure?.code, credentials, proxyUri),
     status,
     statusText,
-    retryAfter: safeText(response?.headers?.get?.('retry-after'), credentials),
-    method,
-    path: path.split(/[?#]/, 1)[0],
+    retryAfter: safeErrorProperty(
+      response?.headers?.get?.('retry-after'),
+      credentials,
+      proxyUri,
+    ),
+    method: safeErrorProperty(method, credentials, proxyUri),
+    path: safeErrorPath(path, credentials, proxyUri),
   })
 }
 
 function createExchangeError(response, errorEntries, method, path, credentials, proxyUri) {
   const messages = errorEntries
     .filter((entry) => typeof entry === 'string')
-    .map((entry) => safeText(entry, credentials))
+    .map((entry) => safeErrorProperty(entry, credentials, proxyUri))
     .filter(Boolean)
   const message = maskProxySecrets(messages.join(', ') || 'Kraken request failed', proxyUri)
 
   return Object.assign(new Error(message), {
     code: messages[0],
     status: response.status,
-    statusText: safeText(response.statusText, credentials),
-    retryAfter: safeText(response.headers?.get?.('retry-after'), credentials),
-    method,
-    path,
+    statusText: safeErrorProperty(response.statusText, credentials, proxyUri),
+    retryAfter: safeErrorProperty(
+      response.headers?.get?.('retry-after'),
+      credentials,
+      proxyUri,
+    ),
+    method: safeErrorProperty(method, credentials, proxyUri),
+    path: safeErrorPath(path, credentials, proxyUri),
   })
 }
 
@@ -150,6 +172,7 @@ function createExchangeError(response, errorEntries, method, path, credentials, 
  */
 export async function sendRequest(config, path, credentials, debug, proxyUri) {
   const method = String(config.method).toUpperCase()
+  let exchangeError
   debug('%s %s', method, path)
 
   try {
@@ -159,7 +182,7 @@ export async function sendRequest(config, path, credentials, debug, proxyUri) {
       ? responseData.error.filter((entry) => typeof entry !== 'string' || !entry.startsWith('W'))
       : []
     if (exchangeErrors.length > 0) {
-      const error = createExchangeError(
+      exchangeError = createExchangeError(
         response,
         exchangeErrors,
         method,
@@ -167,16 +190,16 @@ export async function sendRequest(config, path, credentials, debug, proxyUri) {
         credentials,
         proxyUri,
       )
-      debug('%s %s failed (%s)', method, path, error.code || 'exchange error')
-      throw error
+      debug('%s %s failed (%s)', method, path, 'exchange error')
+      throw exchangeError
     }
 
     debug('%s %s completed (%s)', method, path, response.status)
     return response.data
   } catch (error) {
-    if (error?.method === method && error?.path === path) throw error
+    if (error === exchangeError) throw error
     const requestError = createRequestError(error, method, path, credentials, proxyUri)
-    debug('%s %s failed (%s)', method, path, requestError.status || requestError.code || 'request error')
+    debug('%s %s failed (%s)', method, path, requestFailureCategory(requestError))
     throw requestError
   }
 }

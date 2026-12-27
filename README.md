@@ -116,7 +116,7 @@ DEBUG=kraken:* node app.js
 
 | Namespace | Output |
 | --- | --- |
-| `kraken:rest` | REST method, endpoint and completion or failure category |
+| `kraken:rest` | REST method, endpoint and completion status or predefined failure category |
 | `kraken:ws:pub` | Public WebSocket lifecycle events |
 | `kraken:ws:auth` | Authenticated WebSocket lifecycle events |
 
@@ -138,16 +138,16 @@ HTTP and transport failures reject with an `Error`. When available, the error in
 
 | Property | Description |
 | --- | --- |
-| `code` | Underlying transport or Axios error code |
+| `code` | Sanitized transport/Axios error code or first exchange error |
 | `status` | HTTP response status |
-| `statusText` | HTTP response status text |
-| `retryAfter` | Raw `Retry-After` header |
-| `method` | HTTP method |
-| `path` | Kraken endpoint path |
+| `statusText` | Sanitized HTTP response status text |
+| `retryAfter` | Sanitized `Retry-After` header value |
+| `method` | Sanitized HTTP method |
+| `path` | Sanitized Kraken endpoint path |
 
-Kraken can return HTTP 200 with a non-empty `error` array containing errors (`E...`) and warnings (`W...`). The client rejects when at least one exchange error is present, while preserving the response unchanged when every entry is a warning. In a rejected response, the error message contains the exchange error strings and `code` contains the first exchange error string.
+Kraken can return HTTP 200 with a non-empty `error` array containing errors (`E...`) and warnings (`W...`). The client rejects when at least one exchange error is present, while preserving the response unchanged when every entry is a warning. In a rejected response, the error message contains the safe exchange error strings and `code` contains the first safe exchange error string.
 
-Redirects are not followed. Error messages are filtered conservatively to avoid exposing credentials or request data, but treat all error output as sensitive.
+Redirects are not followed. All exposed string properties are filtered conservatively to avoid exposing credentials, proxy secrets or request data, but treat all error output as sensitive.
 
 ## WebSocket API
 

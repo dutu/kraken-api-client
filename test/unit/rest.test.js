@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { stripVTControlCharacters } from 'node:util'
-import axios from 'axios'
+import axios, { AxiosHeaders } from 'axios'
 import Debug from 'debug'
 import Kraken from 'kraken-api-client'
 import { createNonceGenerator, signRequest } from '../../src/rest.js'
@@ -334,6 +334,82 @@ describe('Authenticated REST', function () {
       method: 'POST',
       path: '/0/private/Balance',
     })
+  })
+
+  it('masks proxy credentials in every exposed exchange-error property and debug output', async function (t) {
+    const proxyUri = 'socks5://proxy-user:proxy-pass@proxy.example.com:1080'
+    const exchangeMessage = `EProxy:authentication failed via ${proxyUri}`
+    const previousNamespaces = Debug.disable()
+    t.after(() => Debug.enable(previousNamespaces))
+    Debug.enable('kraken:rest')
+    const log = t.mock.method(Debug, 'log', () => {})
+    adapter.mock.mockImplementation(async () => ({
+      status: 200,
+      statusText: `OK via ${proxyUri}`,
+      headers: new AxiosHeaders({ 'retry-after': `10 via ${proxyUri}` }),
+      data: { error: [exchangeMessage], result: {} },
+    }))
+    const kraken = new Kraken({
+      apiKey,
+      apiSecret,
+      socksProxyUri: proxyUri,
+    })
+
+    await assert.rejects(kraken.getAccountBalance(), (error) => {
+      for (const property of ['message', 'code', 'statusText', 'retryAfter']) {
+        assert.match(error[property], /\*\*\*:\*\*\*@proxy\.example\.com:1080/)
+      }
+      assert.ok(!JSON.stringify(error).includes('proxy-user'))
+      assert.ok(!JSON.stringify(error).includes('proxy-pass'))
+      return true
+    })
+
+    const messages = log.mock.calls
+      .map((call) => stripVTControlCharacters(call.arguments.join(' ')))
+      .join('\n')
+    assert.match(messages, /failed \(%s\) POST \/0\/private\/Balance exchange error/)
+    assert.doesNotMatch(messages, /EProxy|proxy-user|proxy-pass/)
+  })
+
+  it('masks proxy credentials in every exposed request-error property and debug output', async function (t) {
+    const proxyUri = 'socks5://proxy-user:proxy-pass@proxy.example.com:1080'
+    const previousNamespaces = Debug.disable()
+    t.after(() => Debug.enable(previousNamespaces))
+    Debug.enable('kraken:rest')
+    const log = t.mock.method(Debug, 'log', () => {})
+    adapter.mock.mockImplementation(async (config) => {
+      throw new axios.AxiosError(
+        `Request failed via ${proxyUri}`,
+        `ERR_${proxyUri}`,
+        config,
+        undefined,
+        {
+          status: 502,
+          statusText: `Bad Gateway via ${proxyUri}`,
+          headers: new AxiosHeaders({ 'retry-after': `10 via ${proxyUri}` }),
+        },
+      )
+    })
+    const kraken = new Kraken({
+      apiKey,
+      apiSecret,
+      socksProxyUri: proxyUri,
+    })
+
+    await assert.rejects(kraken.getAccountBalance(), (error) => {
+      for (const property of ['message', 'code', 'statusText', 'retryAfter']) {
+        assert.match(error[property], /\*\*\*:\*\*\*@proxy\.example\.com:1080/)
+      }
+      assert.ok(!JSON.stringify(error).includes('proxy-user'))
+      assert.ok(!JSON.stringify(error).includes('proxy-pass'))
+      return true
+    })
+
+    const messages = log.mock.calls
+      .map((call) => stripVTControlCharacters(call.arguments.join(' ')))
+      .join('\n')
+    assert.match(messages, /failed \(%s\) POST \/0\/private\/Balance HTTP error/)
+    assert.doesNotMatch(messages, /ERR_|proxy-user|proxy-pass/)
   })
 
   it('preserves successful Kraken responses containing only warnings', async function () {
