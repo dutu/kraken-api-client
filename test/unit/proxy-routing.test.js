@@ -83,7 +83,7 @@ describe('SOCKS proxy routing', function () {
       assert.equal(response.result.token, 'test-token')
       assert.equal(target.state.requests[0].headers['api-key'], credentials.apiKey)
       assert.equal(typeof target.state.requests[0].headers['api-sign'], 'string')
-      assert.equal(target.state.requests[0].headers['content-type'], 'application/x-www-form-urlencoded')
+      assert.equal(target.state.requests[0].headers['content-type'], 'application/json')
     } finally {
       await target.close()
       await proxy.close()

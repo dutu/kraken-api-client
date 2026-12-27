@@ -20,19 +20,6 @@ export function createNonceGenerator() {
 }
 
 /**
- * Serializes Kraken request parameters as an URL-encoded form body or query.
- *
- * @param {Object} params
- * @returns {string}
- */
-export function serializeParameters(params = {}) {
-  return Object.entries(params)
-    .filter(([, value]) => value !== undefined && value !== null)
-    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
-    .join('&')
-}
-
-/**
  * Signs a Kraken private REST request.
  *
  * @param {string} secret - Base64-encoded Kraken API secret

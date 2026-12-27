@@ -6,7 +6,6 @@ import {
   createNonceGenerator,
   restUrl,
   sendRequest,
-  serializeParameters,
   signRequest,
 } from './rest.js'
 import {
@@ -108,7 +107,7 @@ export class Kraken {
       if (otp !== undefined && otp !== null && otp !== '') requestParameters.otp = otp
     }
 
-    const body = serializeParameters(requestParameters)
+    const body = JSON.stringify(requestParameters)
     const signature = signRequest(this.#apiSecret, path, body, nonce)
     const config = {
       ...this.#baseConfig('POST', path),
@@ -117,9 +116,9 @@ export class Kraken {
       headers: {
         'API-Key': this.#apiKey,
         'API-Sign': signature,
-        'Content-Type': 'application/x-www-form-urlencoded',
+        'Content-Type': 'application/json',
       },
-      // Sign and send the exact same serialized form body.
+      // Sign and send the exact same serialized JSON body.
       transformRequest: [(data) => data],
     }
 

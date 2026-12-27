@@ -128,7 +128,7 @@ All REST methods return a Promise. Pass endpoint parameters in one object using 
 
 ### Authentication
 
-Kraken v0 private REST requests are signed with HMAC-SHA512 over the endpoint path and SHA-256 hash of the nonce and URL-encoded body. The client serializes the request once and sends the exact body it signed. The default Axios request transformation is retained only for public requests; private form bodies are never transformed after signing.
+Kraken v0 private REST requests use JSON bodies and are signed with HMAC-SHA512 over the endpoint path and SHA-256 hash of the nonce and body. The client serializes each request once and sends the exact body it signed. The default Axios request transformation is retained only for public requests; private bodies are never transformed after signing.
 
 ### Error handling
 

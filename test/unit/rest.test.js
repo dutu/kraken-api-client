@@ -155,23 +155,44 @@ describe('Authenticated REST', function () {
     })
   }
 
-  it('serializes, signs and sends the same form body', async function () {
+  it('serializes, signs and sends the same JSON body', async function () {
     const kraken = new Kraken({ apiKey, apiSecret, restTimeout: 5000 })
     const params = { ordertype: 'limit price', volume: '0.25' }
     const result = await kraken.addOrder(params)
 
     assert.deepEqual(result, { error: [], result: { ok: true } })
     const config = request('POST', '/0/private/AddOrder')
-    const body = 'ordertype=limit%20price&volume=0.25&nonce=1700000000000'
+    const body = '{"ordertype":"limit price","volume":"0.25","nonce":1700000000000}'
     const signature = expectedSignature('/0/private/AddOrder', body, 1700000000000)
 
     assert.equal(config.data, body)
     assert.deepEqual(config.params, {})
     assert.equal(config.timeout, 5000)
-    assert.equal(config.headers.get('Content-Type'), 'application/x-www-form-urlencoded')
+    assert.equal(config.headers.get('Content-Type'), 'application/json')
     assert.equal(config.headers.get('API-Key'), apiKey)
     assert.equal(config.headers.get('API-Sign'), signature)
     assert.equal(signRequest(apiSecret, '/0/private/AddOrder', body, 1700000000000), signature)
+  })
+
+  it('preserves nested order objects in batch order requests', async function () {
+    const kraken = new Kraken({ apiKey, apiSecret })
+    const orders = [
+      { pair: 'XBTUSD', type: 'buy', ordertype: 'limit', price: '30000', volume: '0.01' },
+      { pair: 'ETHUSD', type: 'sell', ordertype: 'limit', price: '4000', volume: '0.02' },
+    ]
+    const params = Object.freeze({ orders, validate: true })
+    await kraken.addOrderBatch(params)
+
+    const config = request('POST', '/0/private/AddOrderBatch')
+    const body = JSON.stringify({ orders, validate: true, nonce: 1700000000000 })
+    assert.equal(config.data, body)
+    assert.deepEqual(JSON.parse(config.data).orders, orders)
+    assert.equal(config.headers.get('Content-Type'), 'application/json')
+    assert.equal(
+      config.headers.get('API-Sign'),
+      expectedSignature('/0/private/AddOrderBatch', body, 1700000000000),
+    )
+    assert.deepEqual(params, { orders, validate: true })
   })
 
   it('uses generateNonce and generateOtp for every authenticated request', async function () {
@@ -185,7 +206,7 @@ describe('Authenticated REST', function () {
 
     await kraken.getOpenOrders({ userref: 7 })
     const first = request('POST', '/0/private/OpenOrders')
-    const body = 'userref=7&nonce=100&otp=123456'
+    const body = '{"userref":7,"nonce":100,"otp":"123456"}'
     assert.equal(first.data, body)
     assert.equal(first.headers.get('API-Sign'), expectedSignature('/0/private/OpenOrders', body, 100))
   })
@@ -197,7 +218,7 @@ describe('Authenticated REST', function () {
 
     await kraken.getOpenOrders(params)
     const { data } = request('POST', '/0/private/OpenOrders')
-    assert.equal(data, 'userref=7&nonce=1700000000000')
+    assert.equal(data, '{"userref":7,"nonce":1700000000000}')
     assert.deepEqual(params, { userref: 7 })
   })
 
@@ -249,7 +270,7 @@ describe('Authenticated REST', function () {
     assert.equal(await new Kraken({ apiKey, apiSecret }).getAccountBalance(), exchangeResponse)
   })
 
-  it('logs request metadata without credentials, signatures or form bodies', async function (t) {
+  it('logs request metadata without credentials, signatures or request bodies', async function (t) {
     const previousNamespaces = Debug.disable()
     t.after(() => Debug.enable(previousNamespaces))
     Debug.enable('kraken:rest')
