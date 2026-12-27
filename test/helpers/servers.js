@@ -3,7 +3,7 @@ import http from 'node:http'
 
 const WEBSOCKET_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
-export async function startHttpTarget() {
+export async function startHttpTarget(handler) {
   const state = { requests: [], tcpConnections: 0 }
   const sockets = new Set()
 
@@ -12,6 +12,10 @@ export async function startHttpTarget() {
     request.on('data', (chunk) => { body += chunk })
     request.on('end', () => {
       state.requests.push({ method: request.method, url: request.url, headers: request.headers, body })
+      if (handler) {
+        handler(request, response)
+        return
+      }
       response.setHeader('content-type', 'application/json')
       response.end(JSON.stringify({ error: [], result: { status: 'online', token: 'test-token' } }))
     })

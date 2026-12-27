@@ -49,6 +49,34 @@ function safeText(value, credentials) {
   return text
 }
 
+function parseJsonBuffer(data) {
+  if (!Buffer.isBuffer(data)) return data
+
+  let offset = 0
+  if (
+    data.length >= 3 &&
+    data[0] === 0xef &&
+    data[1] === 0xbb &&
+    data[2] === 0xbf
+  ) {
+    offset = 3
+  }
+  while (
+    offset < data.length &&
+    (data[offset] === 0x20 || data[offset] === 0x09 ||
+      data[offset] === 0x0a || data[offset] === 0x0d)
+  ) {
+    offset++
+  }
+  if (data[offset] !== 0x7b) return data
+
+  try {
+    return JSON.parse(data.toString('utf8', offset))
+  } catch {
+    return data
+  }
+}
+
 /**
  * Builds a sanitized Error for an HTTP or transport failure.
  *
@@ -64,9 +92,10 @@ export function createRequestError(failure, method, path, credentials, proxyUri)
   const status = typeof response?.status === 'number' ? response.status : undefined
   const statusText = safeText(response?.statusText, credentials)
   const summary = [status, statusText].filter((value) => value !== undefined).join(' ')
-  const responseMessage = Array.isArray(response?.data?.error)
-    ? response.data.error.join(', ')
-    : response?.data?.message
+  const responseData = parseJsonBuffer(response?.data)
+  const responseMessage = Array.isArray(responseData?.error)
+    ? responseData.error.join(', ')
+    : responseData?.message
   const detail = status === 401 || status === 403
     ? undefined
     : safeText(response ? responseMessage : failure?.message, credentials)
@@ -92,8 +121,8 @@ export function createRequestError(failure, method, path, credentials, proxyUri)
   })
 }
 
-function createExchangeError(response, method, path, credentials, proxyUri) {
-  const messages = response.data.error
+function createExchangeError(response, data, method, path, credentials, proxyUri) {
+  const messages = data.error
     .filter((entry) => typeof entry === 'string')
     .map((entry) => safeText(entry, credentials))
     .filter(Boolean)
@@ -125,8 +154,9 @@ export async function sendRequest(config, path, credentials, debug, proxyUri) {
 
   try {
     const response = await axios({ ...config, maxRedirects: 0 })
-    if (Array.isArray(response.data?.error) && response.data.error.length > 0) {
-      const error = createExchangeError(response, method, path, credentials, proxyUri)
+    const responseData = parseJsonBuffer(response.data)
+    if (Array.isArray(responseData?.error) && responseData.error.length > 0) {
+      const error = createExchangeError(response, responseData, method, path, credentials, proxyUri)
       debug('%s %s failed (%s)', method, path, error.code || 'exchange error')
       throw error
     }

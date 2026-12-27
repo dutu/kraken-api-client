@@ -77,7 +77,7 @@ Grant only the permissions required by the application, and never commit or log 
 
 Credentials are optional. Public REST calls and public WebSockets work without them. A private operation checks for both `apiKey` and `apiSecret` when it is requested; there is no separate credential-validation step in the constructor.
 
-Kraken returns its normal response envelope, including `error` and `result`. It is not normalized.
+Kraken returns its normal response envelope, including `error` and `result`. It is not normalized. The binary data export response is the exception; see [REST API](#rest-api).
 
 ### Custom nonces and OTP
 
@@ -125,6 +125,8 @@ Debug output does not include request bodies, response bodies, API keys, signatu
 ## REST API
 
 All REST methods return a Promise. Pass endpoint parameters in one object using the names from the [Kraken REST API reference](https://docs.kraken.com/api/docs/rest-api/). Examples use Kraken's `XBT` and `XDG` asset codes where applicable.
+
+`retrieveDataExport()` downloads a ZIP, PDF, CSV or TSV export and returns its exact bytes as a Node.js `Buffer`. Kraken JSON error responses are still rejected with the standard structured error described below.
 
 ### Authentication
 

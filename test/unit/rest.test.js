@@ -6,6 +6,7 @@ import axios from 'axios'
 import Debug from 'debug'
 import Kraken from 'kraken-api-client'
 import { createNonceGenerator, signRequest } from '../../src/rest.js'
+import { startHttpTarget } from '../helpers/servers.js'
 
 const apiKey = 'test-key'
 const apiSecret = Buffer.from('test-secret').toString('base64')
@@ -172,6 +173,77 @@ describe('Authenticated REST', function () {
     assert.equal(config.headers.get('API-Key'), apiKey)
     assert.equal(config.headers.get('API-Sign'), signature)
     assert.equal(signRequest(apiSecret, '/0/private/AddOrder', body, 1700000000000), signature)
+  })
+
+  it('requests data exports as binary and preserves the exact bytes', async function (t) {
+    const exportedFile = Buffer.from([
+      0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0x80, 0x00, 0xc3, 0x28,
+    ])
+    const target = await startHttpTarget((request, response) => {
+      response.setHeader('content-type', 'application/zip')
+      response.end(exportedFile)
+    })
+    t.after(() => target.close())
+    const httpAdapter = axios.getAdapter('http')
+    axios.defaults.adapter = (config) => httpAdapter({
+      ...config,
+      url: new URL(config.url).pathname,
+      baseURL: target.httpUrl,
+    })
+    const kraken = new Kraken({ apiKey, apiSecret })
+
+    const result = await kraken.retrieveDataExport({ report: 'test-report' })
+
+    assert.ok(Buffer.isBuffer(result))
+    assert.deepEqual(result, exportedFile)
+    assert.equal(target.state.requests[0].url, '/0/private/RetrieveExport')
+  })
+
+  it('rejects JSON Kraken errors returned as binary response data', async function () {
+    adapter.mock.mockImplementation(async () => ({
+      status: 200,
+      statusText: 'OK',
+      data: Buffer.from(JSON.stringify({
+        error: ['EGeneral:Invalid arguments'],
+        result: {},
+      })),
+    }))
+    const kraken = new Kraken({ apiKey, apiSecret })
+
+    await assert.rejects(kraken.retrieveDataExport({ report: 'missing-report' }), {
+      message: 'EGeneral:Invalid arguments',
+      code: 'EGeneral:Invalid arguments',
+      status: 200,
+      method: 'POST',
+      path: '/0/private/RetrieveExport',
+    })
+  })
+
+  it('includes JSON messages from rejected binary responses', async function () {
+    adapter.mock.mockImplementation(async (config) => {
+      throw new axios.AxiosError(
+        'Request failed',
+        'ERR_BAD_REQUEST',
+        config,
+        undefined,
+        {
+          status: 400,
+          statusText: 'Bad Request',
+          data: Buffer.from(JSON.stringify({
+            error: ['EGeneral:Invalid arguments'],
+          })),
+        },
+      )
+    })
+    const kraken = new Kraken({ apiKey, apiSecret })
+
+    await assert.rejects(kraken.retrieveDataExport({ report: 'missing-report' }), {
+      message: '400 Bad Request: EGeneral:Invalid arguments',
+      code: 'ERR_BAD_REQUEST',
+      status: 400,
+      method: 'POST',
+      path: '/0/private/RetrieveExport',
+    })
   })
 
   it('preserves nested order objects in batch order requests', async function () {

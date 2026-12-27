@@ -93,7 +93,7 @@ export class Kraken {
     )
   }
 
-  async #requestAuthenticated(path, params = {}) {
+  async #requestAuthenticated(path, params = {}, responseType) {
     this.#checkCredentials()
 
     const nonce = this.#generateNonce()
@@ -111,6 +111,7 @@ export class Kraken {
     const signature = signRequest(this.#apiSecret, path, body, nonce)
     const config = {
       ...this.#baseConfig('POST', path),
+      ...(responseType === undefined ? {} : { responseType }),
       data: body,
       params: {},
       headers: {
@@ -252,9 +253,9 @@ export class Kraken {
     return this.#requestAuthenticated('/0/private/ExportStatus', params)
   }
 
-  /** @returns {Promise<*>} Data export download information. */
+  /** @returns {Promise<Buffer>} Exported file bytes, or a structured error for a Kraken JSON error response. */
   retrieveDataExport(params) {
-    return this.#requestAuthenticated('/0/private/RetrieveExport', params)
+    return this.#requestAuthenticated('/0/private/RetrieveExport', params, 'arraybuffer')
   }
 
   /** @returns {Promise<*>} Export removal result. */
