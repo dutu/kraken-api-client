@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/dutu/kraken-api-client/actions/workflows/nodejs-ci.yml/badge.svg)](https://github.com/dutu/kraken-api-client/actions/workflows/nodejs-ci.yml)
 
-**kraken-api-client** is a lightweight, stateless Node.js wrapper for the Kraken Spot REST and WebSocket v2 APIs. It provides direct REST methods, reconnecting public and authenticated WebSocket factories and optional SOCKS proxy routing. Applications own subscriptions, local order books and other market-data state.
+**kraken-api-client** is a lightweight, stateless Node.js wrapper for the Kraken Spot REST and WebSocket v2 APIs, with automatic WebSocket reconnection and optional SOCKS proxy routing.
 
 ## Contents
 
@@ -26,7 +26,7 @@ Requires Node.js 22.13.0 or later.
 npm install kraken-api-client
 ```
 
-Version 1 uses native ES modules (ESM). Use a `.mjs` file or set `"type": "module"` in your project's `package.json`.
+The package uses native ES modules (ESM). Use a `.mjs` file or set `"type": "module"` in your project's `package.json`.
 
 ## Quick start
 
@@ -70,31 +70,22 @@ Grant only the permissions required by the application, and never commit or log 
 | --- | --- | --- |
 | `apiKey` | Kraken API key | None |
 | `apiSecret` | Base64-encoded Kraken private API secret | None |
-| `generateNonce` | Function returning the nonce for each authenticated REST request | Monotonic millisecond value |
-| `generateOtp` | Optional function returning a one-time password | omitted |
+| `generateNonce` | Function returning the nonce for each authenticated REST request | Increasing millisecond-based value |
+| `generateOtp` | Function returning a one-time password for each authenticated REST request | None |
 | `restTimeout` | Axios timeout for REST requests, in milliseconds | Axios default (normally no timeout) |
 | `socksProxyUri` | SOCKS proxy URI for REST and WebSocket traffic | Direct connection |
 
-Credentials are optional. Public REST calls and public WebSockets work without them. A private operation checks for both `apiKey` and `apiSecret` when it is requested; there is no separate credential-validation step in the constructor.
-
-Kraken returns its normal response envelope, including `error` and `result`. It is not normalized. The binary data export response is the exception; see [REST API](#rest-api).
+Credentials are optional for public requests. Private REST methods reject if either credential is missing, and `newAuthenticatedWebSocket()` throws synchronously. An explicit `restTimeout` of `0` disables the REST timeout.
 
 ### Custom nonces and OTP
 
-The default nonce generator is monotonic even when multiple requests start in the same millisecond. Applications that need a different nonce source can supply their own:
+The default nonce generator returns a strictly increasing value per client instance, even within the same millisecond. A custom `generateNonce` function must return strictly increasing positive integer nonces for the API key. Coordinate nonce generation if multiple clients or processes share a key.
 
-```js
-const kraken = new Kraken({
-  apiKey: process.env.KRAKEN_API_KEY,
-  apiSecret: process.env.KRAKEN_API_SECRET,
-  generateNonce: () => Date.now(),
-  generateOtp: () => process.env.KRAKEN_OTP,
-})
-```
+If the API key requires two-factor authentication, supply a synchronous `generateOtp` function that returns the current one-time password when a private REST request is prepared.
 
 ### SOCKS proxy
 
-`socksProxyUri` routes REST requests, WebSocket token requests and WebSocket upgrades through one shared keep-alive agent. When configured, the client never falls back to a direct connection.
+`socksProxyUri` routes REST requests, WebSocket token requests and WebSocket connections through a shared SOCKS agent. If the proxy fails, client-managed connections do not fall back to a direct connection.
 
 ```js
 const kraken = new Kraken({
@@ -104,7 +95,7 @@ const kraken = new Kraken({
 
 Supported schemes are `socks:`, `socks4:`, `socks4a:`, `socks5:` and `socks5h:`. A host and explicit port are required. `socks5:` and `socks4:` resolve destination names locally; `socks5h:`, `socks4a:` and `socks:` delegate resolution to the proxy.
 
-Invalid URIs throw during construction with a validation message that omits the supplied URI. Proxy credentials are masked in request errors and debug output.
+Invalid proxy URIs throw during construction without including the supplied URI in the validation error. Do not log or share proxy credentials.
 
 ### Debug logging
 
@@ -124,30 +115,33 @@ Debug output does not include request bodies, response bodies, API keys, signatu
 
 ## REST API
 
-All REST methods return a Promise. Pass endpoint parameters in one object using the names from the [Kraken REST API reference](https://docs.kraken.com/api/docs/rest-api/). Examples use Kraken's `XBT` and `XDG` asset codes where applicable.
+All REST methods return a Promise. Pass endpoint parameters in one object using the names from the [Kraken REST API reference](https://docs.kraken.com/api/docs/rest-api/). Methods that do not require parameters can be called without arguments.
 
-`retrieveDataExport()` downloads a ZIP, PDF, CSV or TSV export and returns its exact bytes as a Node.js `Buffer`. Kraken JSON error responses are still rejected with the standard structured error described below.
+Successful responses preserve Kraken's `error` and `result` envelope without normalization. The exception is `retrieveDataExport()`, which returns a Node.js `Buffer` containing the ZIP, PDF, CSV or TSV export. JSON error responses from this endpoint are still handled as errors.
 
 ### Authentication
 
-Kraken v0 private REST requests use JSON bodies and are signed with HMAC-SHA512 over the endpoint path and SHA-256 hash of the nonce and body. The client serializes each request once and sends the exact body it signed. The default Axios request transformation is retained only for public requests; private bodies are never transformed after signing.
+Private Spot REST requests use JSON bodies. The client generates the nonce and HMAC-SHA512 signature automatically, serializing the body once and sending the exact representation used for signing.
 
 ### Error handling
 
-HTTP and transport failures reject with an `Error`. When available, the error includes:
+HTTP, transport and exchange failures reject with a standard JavaScript `Error`. The following properties are available when applicable:
 
 | Property | Description |
 | --- | --- |
-| `code` | Sanitized transport/Axios error code or first exchange error |
+| `code` | Exchange error string or underlying transport error code |
 | `status` | HTTP response status |
-| `statusText` | Sanitized HTTP response status text |
-| `retryAfter` | Sanitized `Retry-After` header value |
-| `method` | Sanitized HTTP method |
-| `path` | Sanitized Kraken endpoint path |
+| `statusText` | HTTP response status text |
+| `retryAfter` | `Retry-After` header value |
+| `method` | HTTP request method |
+| `path` | Kraken endpoint path |
 
-Kraken can return HTTP 200 with a non-empty `error` array containing errors (`E...`) and warnings (`W...`). The client rejects when at least one exchange error is present, while preserving the response unchanged when every entry is a warning. In a rejected response, the error message contains the safe exchange error strings and `code` contains the first safe exchange error string.
+Kraken can report an exchange error with HTTP status 200. Warnings (`W...`) alone do not reject a request; the response is returned unchanged. For exchange failures, `code` contains the first error string that passes sanitization, when available.
 
-Redirects are not followed. All exposed string properties are filtered conservatively to avoid exposing credentials, proxy secrets or request data, but treat all error output as sensitive.
+- HTTP redirects are not followed.
+- Error details are filtered on a best-effort basis to reduce credential and request-data exposure. HTTP 401 and 403 errors omit the response body message. Treat error output as sensitive.
+- The client does not implement rate limiting or automatic retries. Applications must manage request frequency according to Kraken's limits.
+- Following a timeout or transport failure, state-changing requests may already have been processed. Verify the outcome before retrying.
 
 ## WebSocket API
 
@@ -160,7 +154,9 @@ The client provides two factories:
 
 Each returns an independent [`forever-websocket`](https://www.npmjs.com/package/forever-websocket) v2 instance. Objects passed to `ws.send()` are serialized to JSON automatically.
 
-Connections open automatically by default. Set `automaticOpen: false` to attach listeners before calling `await ws.connect()`. The factories fix the Kraken endpoint and ignore caller-supplied `createWebSocket`, `createConnection` and `followRedirects` options.
+Connections open automatically by default. Set `automaticOpen: false` to register handlers before calling `connect()`.
+
+The factories select the Kraken endpoint and ignore `createWebSocket`, `createConnection` and `followRedirects` constructor options. Do not replace the underlying transport with `updateOptions()` if relying on the client's authentication or SOCKS routing.
 
 ### Public channels
 
@@ -188,11 +184,9 @@ ws.on('message', (data) => {
 await ws.connect()
 ```
 
-Call `ws.close()` when the connection is no longer needed. It stops automatic reconnection.
-
 ### Authenticated channels and requests
 
-The client requires `apiKey` and `apiSecret`. It requests a fresh REST WebSocket token before each connection and reconnect. For object messages with a `params` object, the token is added automatically without mutating the caller's object:
+Authenticated connections require `apiKey` and `apiSecret`, including permission to obtain a WebSocket token. The client obtains a fresh token before each connection attempt and adds it to outgoing object messages with a `params` object, without mutating the supplied message:
 
 ```js
 import Kraken from 'kraken-api-client'
@@ -216,15 +210,29 @@ ws.on('open', () => {
 await ws.connect()
 ```
 
-The token is not exposed as a property. An explicitly supplied `params.token` is retained. Token-request failures are emitted through the WebSocket's `error` event, and no WebSocket transport is opened.
+An explicitly supplied `params.token` is retained. Serialized strings are sent unchanged. If a token request fails, no WebSocket transport is opened for that attempt; an `error` listener can observe the failure, and automatic retries follow the reconnection configuration.
 
-### Reconnection and heartbeats
+### Connection options and lifecycle
 
-Reconnection is enabled by default with the retry behavior of `forever-websocket`. Public and authenticated connections send `{ method: "ping" }` every 30 seconds by default. Set `ping: null` to disable this heartbeat or provide another `ping` object. Inactivity `timeout` and `connectTimeout` are disabled unless the application supplies them.
+Both factories accept options from `forever-websocket` v2. Invalid timer and reconnection settings throw a `RangeError`.
 
-All daemon-style timers and reconnection options from `forever-websocket` v2 are supported. Invalid timer and reconnection values throw a `RangeError`. See the [forever-websocket configuration](https://github.com/dutu/forever-websocket/tree/v2.0.0#configuration) for the complete list.
+| Option | Description | Default |
+| --- | --- | --- |
+| `automaticOpen` | Start connecting on construction | `true` |
+| `reconnect` | Reconnection options; `null` disables retries | Enabled |
+| `ping` | Heartbeat options; `null` disables heartbeats | Kraken JSON ping every 30 seconds |
+| `connectTimeout` | Connection establishment timeout, in ms | Disabled |
+| `timeout` | Inactivity timeout, in ms | Disabled |
 
-Server-side subscriptions are not restored automatically. Send them again from an `open` listener after connecting and reconnecting. The client does not maintain local order books, message sequences, checksums or other application-level market-data state.
+`await ws.connect()` waits for connection setup, not necessarily for the socket to open. Send messages from an `open` handler or when the socket is open. Call `ws.close()` to stop automatic reconnection. `ws.readyState` is `undefined` when no underlying WebSocket is attached, including after a closed connection is released.
+
+An `error` listener is recommended for diagnostics, but automatic recovery from recoverable errors does not require one. See the [forever-websocket documentation](https://github.com/dutu/forever-websocket/tree/v2.0.0#configuration) for options and [connection lifecycle](https://github.com/dutu/forever-websocket/blob/v2.0.0/ADVANCED_USAGE.md#connection-lifecycle) for event ordering.
+
+### Subscription management
+
+Server-side subscriptions are not restored automatically. Restore them from an `open` handler on each connection. Do not automatically replay state-changing requests after reconnecting.
+
+The client does not maintain local order books, message sequences, checksums or other application-level market-data state. See the [Kraken WebSocket v2 reference](https://docs.kraken.com/exchange/api-reference/spot-websocket) for supported channels and request formats.
 
 ## REST API methods
 
@@ -244,48 +252,97 @@ Server-side subscriptions are not restored automatically. Send them again from a
 
 ### Authenticated APIs
 
-All authenticated methods use `POST`.
+All paths below start with `POST /0/private/`.
 
-| Category | Methods and paths |
+#### Account data
+
+| Method | Path suffix |
 | --- | --- |
-| Account | `getAccountBalance()` `/0/private/Balance`; `getExtendedBalance()` `/0/private/BalanceEx`; `getTradeBalance()` `/0/private/TradeBalance`; `getOpenOrders()` `/0/private/OpenOrders`; `getClosedOrders()` `/0/private/ClosedOrders`; `queryOrdersInfo()` `/0/private/QueryOrders`; `getTradesHistory()` `/0/private/TradesHistory`; `queryTradesInfo()` `/0/private/QueryTrades`; `getOpenPositions()` `/0/private/OpenPositions`; `getLedgersInfo()` `/0/private/Ledgers`; `queryLedgers()` `/0/private/QueryLedgers`; `getTradeVolume()` `/0/private/TradeVolume` |
-| Export | `requestExportReport()` `/0/private/AddExport`; `getExportReportStatus()` `/0/private/ExportStatus`; `retrieveDataExport()` `/0/private/RetrieveExport`; `deleteExportReport()` `/0/private/RemoveExport` |
-| Orders | `addOrder()` `/0/private/AddOrder`; `addOrderBatch()` `/0/private/AddOrderBatch`; `editOrder()` `/0/private/EditOrder`; `cancelOrder()` `/0/private/CancelOrder`; `cancelAllOrders()` `/0/private/CancelAll`; `cancelAllOrdersAfter()` `/0/private/CancelAllOrdersAfter`; `cancelOrderBatch()` `/0/private/CancelOrderBatch` |
-| Funding | `getDepositMethods()` `/0/private/DepositMethods`; `getDepositAddresses()` `/0/private/DepositAddresses`; `getDepositStatus()` `/0/private/DepositStatus`; `getWithdrawalMethods()` `/0/private/WithdrawMethods`; `getWithdrawalAddresses()` `/0/private/WithdrawAddresses`; `getWithdrawalInformation()` `/0/private/WithdrawInfo`; `withdrawFunds()` `/0/private/Withdraw`; `getWithdrawalsStatus()` `/0/private/WithdrawStatus`; `requestWithdrawalCancelation()` `/0/private/WithdrawCancel`; `requestWalletTransfer()` `/0/private/WalletTransfer` |
-| Subaccounts | `createSubaccount()` `/0/private/CreateSubaccount`; `accountTransfer()` `/0/private/AccountTransfer` |
-| Earn | `allocateEarnFunds()` `/0/private/Earn/Allocate`; `deallocateEarnFunds()` `/0/private/Earn/Deallocate`; `getEarnAllocationStatus()` `/0/private/Earn/AllocateStatus`; `getEarnDeallocationStatus()` `/0/private/Earn/DeallocateStatus`; `listEarnStrategies()` `/0/private/Earn/Strategies`; `listEarnAllocations()` `/0/private/Earn/Allocations` |
-| WebSocket | `getWebsocketsToken()` `/0/private/GetWebSocketsToken` |
+| `getAccountBalance()` | `Balance` |
+| `getExtendedBalance()` | `BalanceEx` |
+| `getTradeBalance()` | `TradeBalance` |
+| `getOpenOrders()` | `OpenOrders` |
+| `getClosedOrders()` | `ClosedOrders` |
+| `queryOrdersInfo()` | `QueryOrders` |
+| `getTradesHistory()` | `TradesHistory` |
+| `queryTradesInfo()` | `QueryTrades` |
+| `getOpenPositions()` | `OpenPositions` |
+| `getLedgersInfo()` | `Ledgers` |
+| `queryLedgers()` | `QueryLedgers` |
+| `getTradeVolume()` | `TradeVolume` |
+
+#### Data exports
+
+| Method | Path suffix |
+| --- | --- |
+| `requestExportReport()` | `AddExport` |
+| `getExportReportStatus()` | `ExportStatus` |
+| `retrieveDataExport()` | `RetrieveExport` |
+| `deleteExportReport()` | `RemoveExport` |
+
+#### Orders
+
+| Method | Path suffix |
+| --- | --- |
+| `addOrder()` | `AddOrder` |
+| `addOrderBatch()` | `AddOrderBatch` |
+| `editOrder()` | `EditOrder` |
+| `cancelOrder()` | `CancelOrder` |
+| `cancelAllOrders()` | `CancelAll` |
+| `cancelAllOrdersAfter()` | `CancelAllOrdersAfter` |
+| `cancelOrderBatch()` | `CancelOrderBatch` |
+
+#### Funding
+
+| Method | Path suffix |
+| --- | --- |
+| `getDepositMethods()` | `DepositMethods` |
+| `getDepositAddresses()` | `DepositAddresses` |
+| `getDepositStatus()` | `DepositStatus` |
+| `getWithdrawalMethods()` | `WithdrawMethods` |
+| `getWithdrawalAddresses()` | `WithdrawAddresses` |
+| `getWithdrawalInformation()` | `WithdrawInfo` |
+| `withdrawFunds()` | `Withdraw` |
+| `getWithdrawalsStatus()` | `WithdrawStatus` |
+| `requestWithdrawalCancelation()` | `WithdrawCancel` |
+| `requestWalletTransfer()` | `WalletTransfer` |
+
+#### Subaccounts
+
+| Method | Path suffix |
+| --- | --- |
+| `createSubaccount()` | `CreateSubaccount` |
+| `accountTransfer()` | `AccountTransfer` |
+
+#### Earn
+
+| Method | Path suffix |
+| --- | --- |
+| `allocateEarnFunds()` | `Earn/Allocate` |
+| `deallocateEarnFunds()` | `Earn/Deallocate` |
+| `getEarnAllocationStatus()` | `Earn/AllocateStatus` |
+| `getEarnDeallocationStatus()` | `Earn/DeallocateStatus` |
+| `listEarnStrategies()` | `Earn/Strategies` |
+| `listEarnAllocations()` | `Earn/Allocations` |
+
+#### WebSocket authentication
+
+| Method | Path suffix |
+| --- | --- |
+| `getWebsocketsToken()` | `GetWebSocketsToken` |
 
 ## Migrating from v0.x
 
-Version 1 is a breaking release and does not include a v0 compatibility layer.
+Version 1 is a breaking release with no v0 compatibility layer.
 
-* **Runtime and packaging:** Requires Node.js 22.13.0 or later, npm and native ESM. Yarn, Plug'n'Play, the PnP loader and `.mjs` source files are removed. Use `import Kraken from 'kraken-api-client'` or `import { Kraken } from 'kraken-api-client'`.
-* **Constructor:** Replace the two arguments with one options object. `authentication` and `serviceConfig` are gone.
+- **Runtime:** Node.js 22.13+ and native ESM.
+- **Constructor:** Combine credentials and configuration in a single options object: `new Kraken({ apiKey, apiSecret, socksProxyUri })`.
+- **REST:** Call methods directly on the client, for example `kraken.getTicker()` instead of `kraken.rest.getTickerInformation()`. See [REST API methods](#rest-api-methods) for the updated names. Legacy NFT methods have been removed.
+- **WebSockets:** Replace `kraken.ws` with `newPublicWebSocket()` or `newAuthenticatedWebSocket()`. Restore subscriptions on each `open` event.
+- **Order books:** `kraken.orderbook` has been removed. Applications now manage local order books.
+- **Configuration:** Use `DEBUG=kraken:*` instead of a custom logger. Endpoint overrides and `kraken.agent` have been removed. Set `restTimeout` and WebSocket `timeout` explicitly if needed; neither is enabled by default.
 
-  ```js
-  // v0.x
-  const kraken = new Kraken(
-    { apiKey, apiSecret },
-    { socksProxyUri, logger },
-  )
-
-  // v1
-  const kraken = new Kraken({ apiKey, apiSecret, socksProxyUri })
-  ```
-
-* **REST:** Call REST methods directly on the client, for example `kraken.getTicker()` instead of `kraken.rest.getTickerInformation()`. The preliminary wrapper properties `rest`, `ws` and `agent` are removed.
-* **WebSockets:** Use `kraken.newPublicWebSocket()` or `kraken.newAuthenticatedWebSocket()`. The channel objects and automatic subscription restoration on `kraken.ws` are removed; subscribe from the socket's `open` handler. Authenticated sockets still obtain a fresh token per connection and inject it into object messages with `params`. `forever-websocket` v2 no longer applies the old 62-second inactivity timeout unless `timeout` is supplied.
-* **Logging:** Custom `logger` configuration is removed. Use `DEBUG=kraken:*` with the `debug` package.
-* **Proxy:** `socksProxyUri` remains a constructor option. Endpoint override options `baseUrls` and `webSocketEndpoints` are removed.
-* **Timeouts:** `restTimeout` now uses the Axios default when omitted, rather than forcing 5000 ms. An explicit value, including `0`, is passed to Axios.
-* **REST method names and endpoints:** `getTickerInformation()` is replaced by `getTicker()`, `getOhclData()` by `getOHLC()`, and `getRecentTradesLedgers()` by `getRecentTrades()`. `getTradableAssetPairs()` now calls `/0/public/AssetPairs`, and `getAccountBalance()` calls `/0/private/Balance`. Preliminary NFT methods with invalid or placeholder paths were removed.
-* **Orderbooks:** The application-level `kraken.orderbook` manager is removed. Use `getOrderBook()` for REST snapshots or send public WebSocket `book` and `instrument` messages directly. Applications own snapshot synchronization, incremental updates, sequence handling and checksum validation.
-* **Authentication failures:** Constructing a client with incomplete credentials still succeeds for public access. Private REST calls reject when invoked, and `newAuthenticatedWebSocket()` throws synchronously.
-
-### Removed and replaced dependencies
-
-`eventemitter3` is no longer needed because WebSocket factories expose `forever-websocket` directly. `crc-32` was removed with the application-level orderbook manager. `isomorphic-ws` was removed because the package is Node.js-only. `ws` is retained as a direct dependency for the authenticated WebSocket transport. `uniqid` was removed because v1 no longer creates synthetic request IDs. `forever-websocket` was upgraded to v2, and `debug` was added for logging.
+See [release notes](#release-notes) for the full list of changes.
 
 ## Release notes
 
