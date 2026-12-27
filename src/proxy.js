@@ -71,7 +71,7 @@ export function maskProxySecrets(message, proxyUri) {
  */
 export function parseSocksProxyUri(uri) {
   const fail = (reason) => {
-    throw new Error(`Invalid socksProxyUri ${JSON.stringify(maskProxyUri(uri))}: ${reason}`)
+    throw new Error(`Invalid socksProxyUri: ${reason}`)
   }
 
   if (typeof uri !== 'string' || uri.trim() === '') {
@@ -86,7 +86,7 @@ export function parseSocksProxyUri(uri) {
   }
 
   if (!SUPPORTED_SOCKS_PROTOCOLS.includes(parsed.protocol)) {
-    fail(`unsupported scheme "${parsed.protocol}". Expected one of ${SUPPORTED_SOCKS_PROTOCOLS.join(', ')}.`)
+    fail(`unsupported scheme. Expected one of ${SUPPORTED_SOCKS_PROTOCOLS.join(', ')}.`)
   }
   if (!parsed.hostname) fail('a host is required.')
   if (!parsed.port) fail('an explicit port is required (e.g. socks5://host:1080).')
@@ -109,9 +109,9 @@ export function createSocksAgent(uri) {
   parseSocksProxyUri(uri)
   try {
     return new SocksProxyAgent(uri, { keepAlive: true })
-  } catch (error) {
+  } catch {
     throw new Error(
-      `Invalid socksProxyUri ${JSON.stringify(maskProxyUri(uri))}: ${maskProxySecrets(error.message, uri)}`,
+      'Invalid socksProxyUri: could not initialize the SOCKS proxy agent. Check the URI and credential encoding.',
     )
   }
 }

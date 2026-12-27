@@ -77,12 +77,26 @@ describe('SOCKS proxy configuration', function () {
     const socksProxyUri = 'socks5://user:pa@ss@proxy.example.com'
     assert.throws(
       () => new Kraken({ socksProxyUri }),
-      (error) => {
-        assert.match(error.message, /Invalid socksProxyUri/)
-        assert.match(error.message, /explicit port is required/)
-        assert.match(error.message, /\*\*\*:\*\*\*@proxy\.example\.com/)
-        assert.ok(!error.message.includes('pa@ss'))
-        return true
+      {
+        message: 'Invalid socksProxyUri: an explicit port is required (e.g. socks5://host:1080).',
+      },
+    )
+  })
+
+  it('omits the URI from configuration errors even when credentials contain whitespace', function () {
+    assert.throws(
+      () => new Kraken({ socksProxyUri: 'socks5://user:test password@proxy.example.com' }),
+      {
+        message: 'Invalid socksProxyUri: an explicit port is required (e.g. socks5://host:1080).',
+      },
+    )
+  })
+
+  it('reports agent initialization failures using a fixed diagnostic', function () {
+    assert.throws(
+      () => new Kraken({ socksProxyUri: 'socks5://user:test%password@proxy.example.com:1080' }),
+      {
+        message: 'Invalid socksProxyUri: could not initialize the SOCKS proxy agent. Check the URI and credential encoding.',
       },
     )
   })

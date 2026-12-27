@@ -104,7 +104,7 @@ const kraken = new Kraken({
 
 Supported schemes are `socks:`, `socks4:`, `socks4a:`, `socks5:` and `socks5h:`. A host and explicit port are required. `socks5:` and `socks4:` resolve destination names locally; `socks5h:`, `socks4a:` and `socks:` delegate resolution to the proxy.
 
-Invalid URIs throw during construction. Proxy credentials are masked in configuration errors, request errors and debug output.
+Invalid URIs throw during construction with a validation message that omits the supplied URI. Proxy credentials are masked in request errors and debug output.
 
 ### Debug logging
 
